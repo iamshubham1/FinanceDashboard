@@ -405,20 +405,104 @@ while leaving `Financials` and `Metrics` unchanged.
 
 ## 12. Running the add-in
 
-1.  Open the solution in Visual Studio.
-2.  Set `FinanceDashboard.AddIn` as the startup project.
-3.  Build or rebuild the solution.
-4.  Press F5 to launch Excel through VSTO debugging.
-5.  Open the workbook containing `Financials`, `Metrics`, and
-    `Dashboard`.
-6.  Click the Finance Dashboard Ribbon button to show the task pane.
-7.  Select metric, segment, country, period type, number of periods, and
-    chart type.
-8.  Click Generate Dashboard.
-9.  Review the table and chart on the `Dashboard` worksheet.
+### 12.1 Prerequisites
 
-The task pane is configured to start hidden and is shown or hidden using
-the Ribbon button.
+Before running the project, make sure the development computer has:
+
+- Windows.
+- Microsoft Excel desktop installed.
+- Visual Studio with the **.NET desktop development** workload.
+- Visual Studio support for Office/SharePoint development and VSTO tooling.
+- The VSTO runtime required by the installed Office/Visual Studio version.
+- The .NET Framework 4.8 Developer Pack/Targeting Pack.
+- Access to the project dependencies through NuGet restore.
+
+> This is an Excel VSTO add-in, not a standalone executable. Run it from
+> Visual Studio so VSTO can launch Excel and load the add-in.
+
+### 12.2 Open the solution
+
+1. Open Visual Studio.
+2. Select **File → Open → Project/Solution**.
+3. Browse to the repository root and open `FinanceDashboard.slnx`.
+4. Wait for Visual Studio to load the projects and restore NuGet packages.
+5. If package restore does not start automatically, right-click the
+   solution and select **Restore NuGet Packages** (if available).
+
+The solution contains these projects:
+
+- `FinanceDashboard` — VSTO Excel add-in and startup project.
+- `FinanceDashboard.Core` — domain models and calculation contracts.
+- `FinanceDashboard.Infrastructure` — Excel reading and dashboard output.
+- `FinanceDashboard.UI` — WPF task-pane interface.
+- `FinanceDashboard.Tests` — automated tests.
+
+### 12.3 Configure and build
+
+1. In **Solution Explorer**, right-click the `FinanceDashboard` VSTO
+   project (the project containing `ThisAddIn.cs`).
+2. Select **Set as Startup Project**.
+3. Select **Build → Build Solution** (or press `Ctrl+Shift+B`).
+4. Resolve any build errors before starting the add-in.
+5. Optionally run the automated tests from **Test → Run All Tests**.
+   The test project can also be run with Visual Studio Test Explorer.
+
+### 12.4 Prepare the Excel workbook
+
+Create or open an Excel workbook containing worksheets with these exact
+names:
+
+- `Financials`
+- `Metrics`
+- `Dashboard`
+
+The `Financials` and `Metrics` sheets must use the column layouts
+described in [Workbook structure](#2-workbook-structure). The `Dashboard`
+sheet is the output destination.
+
+Save the workbook as an Excel workbook (`.xlsx` or another supported
+Excel format). Keep the workbook open in the Excel instance launched by
+Visual Studio. If the add-in reads `Application.ActiveWorkbook`, make
+sure this workbook is active when you generate the dashboard.
+
+### 12.5 Start Excel and use the dashboard
+
+1. In Visual Studio, press **F5** or select **Debug → Start Debugging**.
+2. Visual Studio should launch Excel with the Finance Dashboard add-in
+   loaded.
+3. Open the workbook prepared in the previous step in that Excel
+   instance, if it is not already open.
+4. Find the Finance Dashboard button on the Excel Ribbon.
+5. Click the Ribbon button to show the Finance Dashboard task pane.
+   The task pane is configured to start hidden; the Ribbon button toggles
+   it between visible and hidden.
+6. In the task pane, select:
+   - Metric (for example, Revenue, Loans, Expenses, or CostToIncome).
+   - Segment (a specific segment or All).
+   - Country (a specific country or All).
+   - Period type (Monthly or Quarterly).
+   - Number of periods.
+   - Chart type (Column, Line, or Area).
+7. Click **Generate Dashboard**.
+8. Review the generated results table and chart on the `Dashboard`
+   worksheet. The source `Financials` and `Metrics` sheets should remain
+   unchanged.
+
+### 12.6 Stop debugging
+
+When finished, close the Excel instance launched by Visual Studio or
+select **Debug → Stop Debugging** in Visual Studio. Do not terminate
+Excel while it is writing dashboard output.
+
+### 12.7 Running outside Visual Studio
+
+For normal use on another computer, the add-in must be deployed and
+installed using an appropriate VSTO deployment process. Pressing F5 is
+the development/debugging workflow; it is not a production installation
+method. Deployment details depend on the Office environment, signing
+certificate, and installation policy, so configure these with the
+organization's approved process.
+
 
 ## 13. Troubleshooting
 
