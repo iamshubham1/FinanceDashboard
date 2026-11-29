@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="FinanceDashboard.Core/FinanceDashboard.Core.csproj" />
+  <Project Path="FinanceDashboard.Infrastructure/FinanceDashboard.Infrastructure.csproj" />
+  <Project Path="FinanceDashboard.Tests/FinanceDashboard.Tests.csproj" />
+  <Project Path="FinanceDashboard.UI/FinanceDashboard.UI.csproj" />
+  <Project Path="FinanceDashboard/FinanceDashboard.csproj" Id="cfae70fa-98f2-44fa-9791-dd4224e842ee" />
+</Solution>
