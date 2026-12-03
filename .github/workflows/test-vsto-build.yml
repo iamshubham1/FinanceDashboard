@@ -39,7 +39,9 @@ jobs:
 
           "MSBUILD_PATH=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+          Write-Host "Visual Studio: $vsPath"
           Write-Host "MSBuild: $msbuild"
+
           & $msbuild -version
 
       # Step 4: Restore legacy packages.config dependencies
@@ -54,27 +56,26 @@ jobs:
             throw "Legacy NuGet package restore failed"
           }
 
-      # Step 5: Disable Fusion Assembly Binding Logs
-      - name: Disable Fusion Assembly Binding Logs
+      # Step 5: Check Fusion registry settings
+      - name: Check Fusion Assembly Binding Logs
         shell: pwsh
         run: |
           $registryPaths = @(
-            "HKLM:\SOFTWARE\Microsoft\Fusion",
-            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Fusion"
+            "HKLM\SOFTWARE\Microsoft\Fusion",
+            "HKLM\SOFTWARE\WOW6432Node\Microsoft\Fusion"
           )
 
           foreach ($path in $registryPaths) {
-            if (Test-Path $path) {
-              Remove-ItemProperty `
-                -Path $path `
-                -Name EnableLog `
-                -ErrorAction SilentlyContinue
+            Write-Host "Checking registry path: $path"
 
-              Write-Host "Checked registry path: $path"
+            reg.exe query $path /v EnableLog /reg:64
+
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "EnableLog not found in this registry view."
             }
           }
 
-      # Step 6: Restore SDK-style dependencies and build VSTO
+      # Step 6: Restore and build VSTO project with diagnostic logging
       - name: Restore and Build FinanceDashboard
         shell: pwsh
         run: |
@@ -85,14 +86,23 @@ jobs:
             /p:Platform=AnyCPU `
             /p:BootstrapperEnabled=false `
             /p:SignManifests=false `
-            /v:minimal
+            /v:diag *> vsto-build.log
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "FinanceDashboard build failed"
+          $buildExitCode = $LASTEXITCODE
+
+          Write-Host "========== BUILD ERROR DETAILS =========="
+
+          Select-String -Path vsto-build.log `
+            -Pattern "MSB4018|MSB3323|MSB3327|Exception|Fusion|OfficeTools|InnerException|FileNotFoundException|FileLoadException" `
+            -Context 10,25
+
+          if ($buildExitCode -ne 0) {
+            throw "FinanceDashboard build failed. Download vsto-build-diagnostic artifact."
           }
 
       # Step 7: Verify build output
       - name: Verify build output
+        if: success()
         shell: pwsh
         run: |
           $output = "FinanceDashboard/bin/Release/FinanceDashboard.dll"
@@ -101,7 +111,17 @@ jobs:
             throw "Build output not found: $output"
           }
 
-          Write-Host "Build output verified successfully"
+          Write-Host "Build output verified successfully."
 
           Get-Item $output |
             Format-List FullName, Length, LastWriteTime
+
+      # Step 8: Upload diagnostic log, even if build fails
+      - name: Upload diagnostic log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vsto-build-diagnostic
+          path: vsto-build.log
+          if-no-files-found: warn
+          retention-days: 7
