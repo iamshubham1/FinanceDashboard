@@ -44,7 +44,7 @@ jobs:
 
           & $msbuild -version
 
-      # Step 4: Restore legacy packages.config dependencies
+      # Step 4: Restore legacy NuGet packages
       - name: Restore legacy NuGet packages
         shell: pwsh
         run: |
@@ -56,7 +56,33 @@ jobs:
             throw "Legacy NuGet package restore failed"
           }
 
-      # Step 6: Restore and build VSTO project with diagnostic logging
+      # Step 5: Diagnose VSTO reference assemblies
+      - name: Diagnose VSTO reference assemblies
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -property installationPath
+
+          Write-Host "Visual Studio: $vsPath"
+
+          $searchPaths = @(
+            "$vsPath\Common7\IDE\ReferenceAssemblies\v4.0",
+            "$vsPath\MSBuild\Microsoft\VisualStudio\v18.0\OfficeTools"
+          )
+
+          foreach ($path in $searchPaths) {
+            Write-Host "`nChecking: $path"
+
+            if (Test-Path $path) {
+              Get-ChildItem $path -Filter "Microsoft.VisualStudio.Tools.Applications*.dll" |
+                Select-Object Name, FullName
+            }
+            else {
+              Write-Host "Directory not found"
+            }
+          }
+
+      # Step 6: Restore and build VSTO project
       - name: Restore and Build FinanceDashboard
         shell: pwsh
         run: |
@@ -83,7 +109,6 @@ jobs:
 
       # Step 7: Verify build output
       - name: Verify build output
-        if: success()
         shell: pwsh
         run: |
           $output = "FinanceDashboard/bin/Release/FinanceDashboard.dll"
@@ -92,17 +117,13 @@ jobs:
             throw "Build output not found: $output"
           }
 
-          Write-Host "Build output verified successfully."
+          Write-Host "Build successful: $output"
 
-          Get-Item $output |
-            Format-List FullName, Length, LastWriteTime
-
-      # Step 8: Upload diagnostic log, even if build fails
+      # Step 8: Upload diagnostic log
       - name: Upload diagnostic log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: vsto-build-diagnostic
           path: vsto-build.log
-          if-no-files-found: warn
-          retention-days: 7
+          if-no-files-found: ignore
