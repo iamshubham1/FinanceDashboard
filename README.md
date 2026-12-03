@@ -1,573 +1,804 @@
-# Finance Dashboard -- Excel VSTO Add-in
+# FinanceDashboard --- AWS CI/CD Deployment Guide
 
-## 1. Overview
+A step-by-step project README describing how the **FinanceDashboard
+Excel VSTO add-in** is built with GitHub Actions, published as a VSTO
+package, stored in a private Amazon S3 bucket, downloaded with AWS CLI,
+and installed on Windows.
 
-Finance Dashboard is an Excel VSTO add-in. It reads financial
-observations and metric definitions from an Excel workbook, applies
-filters selected in a WPF task pane, calculates monthly or quarterly
-results, and writes a result table and chart to the `Dashboard`
-worksheet.
+> **Project status:** The GitHub OIDC test passed, the VSTO
+> build/publish workflow passed, the package was uploaded to and
+> downloaded from S3, and the add-in was installed and verified in
+> Excel. Versioned release folders and production-grade code signing are
+> future improvements, not confirmed completed work.
 
-The add-in uses C#, .NET Framework 4.8, Excel Interop, WPF, Windows
-Forms hosting, MVVM, and dependency injection.
+------------------------------------------------------------------------
 
-## 2. Workbook structure
+## 1. Project overview
 
-The workbook must contain these worksheets:
+### Objective
 
-  -----------------------------------------------------------------------
-  Worksheet                           Purpose
-  ----------------------------------- -----------------------------------
-  `Financials`                        Source observations by segment,
-                                      country, metric, and month
+Create a deployment pipeline for a Windows-based Microsoft Excel VSTO
+add-in:
 
-  `Metrics`                           Metric metadata and calculation
-                                      definitions
+1.  Store source code in GitHub.
+2.  Build and publish the VSTO add-in on a Windows GitHub Actions
+    runner.
+3.  Authenticate GitHub Actions to AWS without storing long-lived AWS
+    access keys.
+4.  Upload the complete VSTO publish package to a private S3 bucket.
+5.  Download the package from Windows using AWS IAM Identity Center (AWS
+    SSO) and AWS CLI.
+6.  Install and verify the add-in in Microsoft Excel.
 
-  `Dashboard`                         Generated output; source worksheets
-                                      are not modified
-  -----------------------------------------------------------------------
+### Architecture
 
-### Financials worksheet
-
-The logical columns are:
-
--   `RowId`: source record identifier.
--   `Segment`: business segment.
--   `Country`: country.
--   `Metric`: financial metric.
--   Monthly columns: values such as `2023M01` through `2025M06`.
--   `Notes`: source notes.
-
-A row represents a segment/country/metric combination. Its monthly
-columns contain the observations for that combination.
-
-### Metrics worksheet
-
-The metadata includes:
-
--   `Metric`: source metric name.
--   `Display Name`: name shown to users.
--   `Shown as`: amount or percentage.
--   `Calculated from`: source metrics used by a derived metric.
-
-For example, `CostToIncome` is derived from `Expenses` and `Revenue`.
-
-## 3. Business segments
-
-The workbook contains four segment labels:
-
-  Segment       Dashboard meaning
-  ------------- ------------------------------------
-  `Corporate`   Include records labelled Corporate
-  `Treasury`    Include records labelled Treasury
-  `Wealth`      Include records labelled Wealth
-  `Retail`      Include records labelled Retail
-
-These labels are treated as categories for filtering and aggregation.
-The supplied project information does not define the detailed business
-activities or product boundaries of each segment. Do not infer a more
-detailed business taxonomy without confirmation from the data owner.
-
-Selecting `All` means no segment restriction is applied; records from
-all four segments are eligible.
-
-## 4. Countries and metrics
-
-### Countries
-
-The source data contains `India`, `UK`, and `USA`. Selecting one country
-restricts records to that country. `All` includes all three.
-
-### Metrics
-
-  -----------------------------------------------------------------------
-  Metric                  Meaning                 Calculation type
-  ----------------------- ----------------------- -----------------------
-  `Loans`                 Loans outstanding       Balance: use
-                                                  end-of-period value
-
-  `Revenue`               Revenue                 Flow: sum monthly
-                                                  values in the period
-
-  `Expenses`              Expenses                Flow: sum monthly
-                                                  values in the period
-
-  `CostToIncome`          Cost-to-income ratio    Derived percentage from
-                                                  Expenses and Revenue
-  -----------------------------------------------------------------------
-
-Amounts are expressed in **USD thousands**. Cost-to-income is expressed
-as a percentage.
-
-## 5. Solution architecture
-
-  -----------------------------------------------------------------------
-  Project                             Responsibility
-  ----------------------------------- -----------------------------------
-  `FinanceDashboard.Core`             Domain models, enums, filters, and
-                                      interfaces
-
-  `FinanceDashboard.Infrastructure`   Excel data reader/repository and
-                                      dashboard output writer
-
-  `FinanceDashboard.UI`               WPF view, ViewModel, commands, and
-                                      UI status/error properties
-
-  `FinanceDashboard.AddIn`            VSTO startup/shutdown, Ribbon,
-                                      task-pane hosting, and DI
-                                      configuration
-
-  `FinanceDashboard.Tests`            Automated tests
-  -----------------------------------------------------------------------
-
-Dependency direction:
-
--   Infrastructure depends on Core.
--   UI depends on Core.
--   AddIn composes the layers and depends on Core, Infrastructure, and
-    UI.
--   Core does not depend on WPF, Excel Interop, or the AddIn project.
-
-### Interfaces and dependency injection
-
-Core defines these contracts:
-
--   `IFinancialDataRepository`: retrieves financial records and metric
-    definitions.
--   `IFinancialCalculationService`: calculates results for a filter.
--   `IDashboardOutputWriter`: writes results to Excel.
--   `IDashboardController`: exposes the dashboard refresh operation to
-    the UI.
-
-`DashboardController` implements `IDashboardController`. The ViewModel
-receives the interface through constructor injection; it does not need
-to know the concrete controller class.
-
-The dependency-injection container maps interfaces to implementations,
-for example:
-
-``` csharp
-services.AddSingleton<IFinancialDataRepository, ExcelDataRepository>();
-services.AddSingleton<IDashboardOutputWriter, ExcelDashboardWriter>();
-services.AddSingleton<IFinancialCalculationService, FinancialCalculationService>();
-services.AddSingleton<IDashboardController, DashboardController>();
-services.AddSingleton<DashboardHostControl>();
+``` text
+Developer
+   |
+   | git push / manually run workflow
+   v
+GitHub repository
+   |
+   +--> GitHub Actions: test-aws-oidc.yml
+   |       |
+   |       +--> GitHub OIDC token
+   |               |
+   |               v
+   |         AWS IAM role
+   |               |
+   |               v
+   |         Verify AWS identity
+   |
+   +--> GitHub Actions: test-vsto-build.yml
+           |
+           +--> Windows runner
+           +--> NuGet restore
+           +--> MSBuild Release build
+           +--> VSTO Publish
+           +--> Verify .vsto and Application Files
+           +--> GitHub OIDC authentication
+           +--> Upload complete package
+                    |
+                    v
+             Private Amazon S3
+                    |
+                    | AWS CLI + AWS SSO
+                    v
+             Windows developer machine
+                    |
+                    +--> Download package
+                    +--> VSTO installation
+                    +--> Microsoft Excel verification
 ```
 
-The exact container configuration may also register the Excel workbook
-provider and `ExcelWorkbookReader`.
+### Technology used
 
-### Request flow
+-   C# and .NET Framework 4.8
+-   Visual Studio MSBuild
+-   VSTO / ClickOnce deployment manifests
+-   NuGet
+-   GitHub Actions
+-   GitHub OpenID Connect (OIDC)
+-   AWS IAM
+-   Amazon S3
+-   AWS CLI and AWS IAM Identity Center (SSO)
+-   Windows PowerShell / Command Prompt
 
-1.  The user clicks the Excel Ribbon button to show or hide the task
-    pane.
-2.  The task pane hosts a WinForms `DashboardHostControl`.
-3.  The host creates the WPF `DashboardView` and `DashboardViewModel`.
-4.  The ViewModel receives `IDashboardController` through constructor
-    injection.
-5.  Clicking Generate Dashboard makes the ViewModel create a
-    `DashboardFilter` and call `IDashboardController.RefreshDashboard`.
-6.  The controller retrieves data and metric definitions from the
-    repository.
-7.  The calculation service creates period results.
-8.  The output writer updates the `Dashboard` worksheet and chart.
-9.  The ViewModel exposes success or error text for WPF binding.
+------------------------------------------------------------------------
 
-The former `DashboardRequested` event-forwarding approach is removed.
-`ThisAddIn` manages the VSTO lifecycle, DI container, and task pane; it
-does not forward dashboard-generation requests.
+## 2. Repository workflow files
 
-## 6. Reading the source data
+The repository keeps two separate workflow files:
 
-The Excel reader accesses the active workbook through the workbook
-provider. The repository converts worksheet data into Core models:
+``` text
+.github/
+└── workflows/
+    ├── test-aws-oidc.yml
+    └── test-vsto-build.yml
+```
 
--   Each financial row becomes a `FinancialRecord`.
--   Segment, country, and metric identify the record.
--   Monthly columns become date/value entries in `MonthlyValues`.
--   Blank cells are represented as missing (`null`) values, not zero.
--   Metric metadata becomes `MetricDefinition` objects.
+  -----------------------------------------------------------------------
+  Workflow                            Purpose
+  ----------------------------------- -----------------------------------
+  `test-aws-oidc.yml`                 Independently tests GitHub Actions
+                                      authentication to AWS using OIDC.
+                                      This workflow passed.
 
-Month headers are expected in the `yyyy'M'MM` format, such as `2025M06`.
+  `test-vsto-build.yml`               Builds, publishes, verifies, and
+                                      deploys the VSTO package to S3.
+  -----------------------------------------------------------------------
 
-**Active workbook requirement:** if the workbook provider uses
-`Application.ActiveWorkbook`, the workbook containing `Financials`,
-`Metrics`, and `Dashboard` must be active when Generate Dashboard is
-clicked.
+The OIDC test workflow is intentionally retained as a separate manual
+diagnostic workflow.
 
-## 7. Filters and reporting periods
+------------------------------------------------------------------------
 
-The filter model contains:
+## 3. AWS resources configured
 
--   `SelectedMetric`
--   `SelectedSegment`
--   `SelectedCountry`
--   `SelectedPeriod`
--   `PeriodCount`
--   `SelectedChartType`
+The AWS resources used by this deployment are:
 
-### Segment and country filters
+  Setting                 Configured value
+  ----------------------- ------------------------------------
+  AWS account             `000476135841`
+  AWS Region for S3       `ap-south-1` (Mumbai)
+  S3 bucket               `finance-dashboard-release-v1`
+  IAM role                `GitHubFinanceDashboardDeployRole`
+  S3 destination prefix   `releases/latest/`
+  S3 encryption           SSE-S3 (AES256)
+  S3 public access        Blocked
 
-A specific segment or country restricts the eligible records. `All`
-means no restriction for that dimension.
+No EC2 instance, API Gateway, database, or CloudFront distribution is
+required for this package-storage approach.
 
-### Monthly mode
+### 3.1 Create the S3 bucket
 
-Monthly mode returns the latest requested number of calendar months
-based on the available source dates. For example, Monthly with 6 periods
-returns six monthly points ending at the latest month represented in the
-data.
+The bucket was created in the Mumbai region (`ap-south-1`).
 
-### Quarterly mode
+If creating an equivalent bucket using AWS CLI, the command is:
 
-Calendar quarters are:
+``` powershell
+aws s3api create-bucket `
+  --bucket finance-dashboard-release-v1 `
+  --region ap-south-1 `
+  --create-bucket-configuration LocationConstraint=ap-south-1
+```
 
-  Quarter   Months
-  --------- -------------------
-  Q1        January--March
-  Q2        April--June
-  Q3        July--September
-  Q4        October--December
+The bucket name must be globally unique. Do not run this command against
+an already existing bucket.
 
-Quarterly mode returns the latest requested number of calendar quarters.
-Flow metrics sum monthly observations inside each quarter. Balance
-metrics use the quarter-end observation.
+### 3.2 Block public access
 
-## 8. Financial calculation rules
+All four S3 Block Public Access settings were enabled:
 
-### 8.1 Loans -- point-in-time balance
+-   Block public ACLs
+-   Ignore public ACLs
+-   Block public bucket policies
+-   Restrict public bucket policies
 
-Loans outstanding is a balance at a point in time. Monthly balances must
-not be added together.
+The package is intended to be accessed by authenticated AWS principals
+only.
 
--   Monthly result: use the value at the end of that month.
--   Quarterly result: use the value at the end of that quarter.
+### 3.3 Enable default encryption
 
-Example: if the January, February, and March balances are 100, 110, and
-120 (USD thousands), the Q1 result is **120**, not 330.
+The bucket uses S3-managed encryption (SSE-S3 / AES256).
 
-### 8.2 Revenue -- flow
+Example command:
 
-Revenue accumulates over a period. Add the available monthly
-observations within that period.
+``` powershell
+aws s3api put-bucket-encryption `
+  --bucket finance-dashboard-release-v1 `
+  --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}' `
+  --region ap-south-1
+```
 
-Example: January = 100, February = 120, March = 130 (USD thousands):
+------------------------------------------------------------------------
 
-`Q1 Revenue = 100 + 120 + 130 = 350 USD thousand`
+## 4. Configure GitHub-to-AWS authentication using OIDC
 
-Monthly mode displays each month's value. Quarterly mode sums the months
-in each quarter.
+The pipeline uses GitHub OIDC to assume an AWS IAM role. This avoids
+saving permanent AWS access keys in GitHub.
 
-### 8.3 Expenses -- flow
+### 4.1 OIDC provider
 
-Expenses use the same period aggregation rule as Revenue.
+The configured identity provider is:
 
-Example: January = 40, February = 45, March = 50 (USD thousands):
+``` text
+Provider URL: https://token.actions.githubusercontent.com
+Audience:     sts.amazonaws.com
+```
 
-`Q1 Expenses = 40 + 45 + 50 = 135 USD thousand`
+The AWS IAM OIDC provider must trust the GitHub Actions token issuer and
+the `sts.amazonaws.com` audience.
 
-### 8.4 Cost-to-income -- derived percentage
+### 4.2 IAM role
 
-The general ratio is:
+Role name:
 
-`Cost-to-income (%) = Expenses / Revenue × 100`
+``` text
+GitHubFinanceDashboardDeployRole
+```
 
-For a specific segment, the calculation aggregates Expenses and Revenue
-for the selected country and period, then calculates:
+Role ARN:
 
-`Period ratio (%) = Period Expenses total / Period Revenue total × 100`
+``` text
+arn:aws:iam::000476135841:role/GitHubFinanceDashboardDeployRole
+```
 
-Example: Expenses = 135 and Revenue = 350:
+The role trust policy must restrict assumption to the intended GitHub
+repository and subject. The configured subject in this project was:
 
-`135 / 350 × 100 = 38.57%`
+``` text
+repo:iamshubham1@80004290/FinanceDashboard@1476420057:ref:refs/heads/main
+```
 
-The ratio is calculated from period totals, not by adding monthly
-percentages.
+**Important:** This is a customized subject value recorded for this
+project. If the GitHub OIDC subject template or repository settings
+change, update the AWS role trust policy to match the actual token
+claims. Do not replace it with a guessed subject.
 
-#### Special rule when Segment = All
+The role also trusts the audience:
 
-The implemented reporting rule for `All` segments is to calculate the
-ratio separately for each segment and take the arithmetic average of the
-segment ratios:
+``` text
+sts.amazonaws.com
+```
 
-`All-segment ratio = (Corporate ratio + Treasury ratio + Wealth ratio + Retail ratio) / 4`
+### 4.3 IAM permissions for S3 deployment
 
-This is a deliberate exception to the aggregate ratio formula. The
-required all-segment reference results match the arithmetic average of
-segment-level ratios rather than total Expenses divided by total Revenue
-across all segments.
+The deployment role needs permission to list the bucket and upload
+objects to the deployment prefix.
 
-A segment with no valid ratio should not be assumed to have a zero
-ratio. Verify the implementation's treatment of unavailable segment
-ratios (for example, whether they are excluded from the average).
+Example least-privilege identity policy:
 
-## 9. Missing observations
+``` json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListDeploymentBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::finance-dashboard-release-v1"
+    },
+    {
+      "Sid": "UploadFinanceDashboardRelease",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::finance-dashboard-release-v1/releases/latest/*"
+    }
+  ]
+}
+```
 
-Blank source cells represent missing observations, not zero.
+This example intentionally does not grant `s3:DeleteObject`. The
+workflow does not use `aws s3 sync --delete`.
 
-Known examples in the supplied data description:
+If a future workflow uploads to a version-specific prefix, the policy
+resource must also allow that prefix.
 
--   Treasury / UK / Expenses is blank for June 2025 because the month
-    had not closed.
--   Wealth / India / Revenue is blank for February 2024 because a
-    restatement was pending.
+------------------------------------------------------------------------
 
-Rules and implications:
+## 5. Configure GitHub repository variables
 
--   Do not add a blank as if it were zero.
--   Available nonblank observations can contribute to flow totals.
--   If no usable observations exist for a result, the result should be
-    unavailable (`null`), not zero.
--   For a balance metric, use the required period-end observation. Do
-    not silently carry a prior value forward unless that behavior is
-    explicitly implemented.
--   For a ratio, numerator and denominator must be available and the
-    denominator must not be zero.
--   A flow total based on only some months may be a partial-period
-    total. Users should not mistake it for a complete period.
+In GitHub:
 
-If completeness matters to users, consider adding a completeness
-indicator to the dashboard output.
+**Repository → Settings → Secrets and variables → Actions → Variables**
 
-## 10. Reference acceptance examples
+Create or verify these repository variables:
 
-Amounts below are USD thousands unless shown as percentages.
+  -------------------------------------------------------------------------------------------------------
+  Variable                            Value
+  ----------------------------------- -------------------------------------------------------------------
+  `AWS_ROLE_ARN`                      `arn:aws:iam::000476135841:role/GitHubFinanceDashboardDeployRole`
 
-### E1 -- Loans outstanding
+  `AWS_REGION`                        `ap-south-1`
 
-Filter: Loans; Retail; All countries; Quarterly; 4 periods.
+  `S3_BUCKET`                         `finance-dashboard-release-v1`
+  -------------------------------------------------------------------------------------------------------
 
-  Quarter     Expected
-  --------- ----------
-  Q3 2024      424,204
-  Q4 2024      437,325
-  Q1 2025      448,003
-  Q2 2025      453,406
+These are configuration values, not AWS access keys. No long-lived AWS
+access key or secret key is needed for the OIDC workflow.
 
-These are quarter-end balances, not sums of monthly balances.
+------------------------------------------------------------------------
 
-### E2 -- Revenue
+## 6. GitHub Actions workflow: VSTO build and deployment
 
-Filter: Revenue; All segments; India; Monthly; 6 periods.
+Workflow file:
 
-  Month        Expected
-  ---------- ----------
-  Jan 2025       10,420
-  Feb 2025        9,833
-  Mar 2025        9,338
-  Apr 2025       10,295
-  May 2025       10,549
-  Jun 2025       10,265
+``` text
+.github/workflows/test-vsto-build.yml
+```
 
-These are monthly flow values.
+The workflow uses a Windows runner because the project requires Visual
+Studio MSBuild and VSTO build targets.
 
-### E3 -- Cost-to-income: Treasury, India
+### Workflow stages
 
-Filter: CostToIncome; Treasury; India; Quarterly; 4 periods.
+1.  Checkout repository.
+2.  Set up NuGet.
+3.  Locate Visual Studio MSBuild using `vswhere.exe`.
+4.  Restore legacy NuGet packages.
+5.  Generate a temporary signing certificate.
+6.  Build the VSTO project in Release configuration.
+7.  Verify the compiled DLL.
+8.  Publish the VSTO package.
+9.  Verify `FinanceDashboard.vsto` and `Application Files`.
+10. Authenticate to AWS using GitHub OIDC.
+11. Verify the assumed AWS identity.
+12. Upload the publish directory to S3.
+13. Upload a GitHub Actions artifact for inspection.
+14. Upload diagnostic build logs.
+15. Remove the temporary certificate from the runner.
 
-  Quarter     Expected
-  --------- ----------
-  Q3 2024        39.0%
-  Q4 2024        31.2%
-  Q1 2025        36.5%
-  Q2 2025        37.4%
+### Required GitHub Actions permissions
 
-For a specific segment, use that segment's period Expenses total divided
-by its period Revenue total.
+The workflow uses:
 
-### E4 -- Cost-to-income: All segments, India
+``` yaml
+permissions:
+  contents: read
+  id-token: write
+```
 
-Filter: CostToIncome; All segments; India; Quarterly; 4 periods.
+`contents: read` permits repository checkout. `id-token: write` allows
+the workflow to request an OIDC token.
 
-  Quarter     Expected
-  --------- ----------
-  Q3 2024        57.0%
-  Q4 2024        56.4%
-  Q1 2025        57.5%
-  Q2 2025        56.3%
+### MSBuild commands used
 
-These expected values use the arithmetic average of segment-level
-ratios, not the ratio of combined Expenses to combined Revenue.
+Build:
 
-## 11. Dashboard output
+``` powershell
+& $env:MSBUILD_PATH FinanceDashboard/FinanceDashboard.csproj `
+  /restore `
+  /t:Build `
+  /p:Configuration=Release `
+  /p:Platform=AnyCPU `
+  /p:BootstrapperEnabled=false `
+  /p:SignManifests=true `
+  "/p:ManifestKeyFile=$env:VSTO_CERT_PATH" `
+  "/p:ManifestCertificateThumbprint=$env:VSTO_CERT_THUMBPRINT" `
+  "/p:ManifestKeyPassword=$env:VSTO_CERT_PASSWORD"
+```
 
-The output writer updates the `Dashboard` worksheet with the selected
-filters, calculated period results, and a chart. Supported chart types
-are:
+Publish:
 
--   Column
--   Line
--   Area
+``` powershell
+& $env:MSBUILD_PATH FinanceDashboard/FinanceDashboard.csproj `
+  /t:Publish `
+  /p:Configuration=Release `
+  /p:Platform=AnyCPU `
+  /p:BootstrapperEnabled=false `
+  "/p:PublishDir=$publishDir\" `
+  "/p:PublishUrl=$publishDir\" `
+  /p:SignManifests=true `
+  "/p:ManifestKeyFile=$env:VSTO_CERT_PATH" `
+  "/p:ManifestCertificateThumbprint=$env:VSTO_CERT_THUMBPRINT" `
+  "/p:ManifestKeyPassword=$env:VSTO_CERT_PASSWORD"
+```
 
-The writer is intended to replace prior dashboard output and charts
-while leaving `Financials` and `Metrics` unchanged.
+The workflow uses a temporary self-signed certificate generated on the
+GitHub runner. The PFX file and certificate are removed during cleanup.
 
-## 12. Running the add-in
+### Publish output verification
 
-### 12.1 Prerequisites
+The workflow checks for:
 
-Before running the project, make sure the development computer has:
+``` text
+publish/
+├── FinanceDashboard.vsto
+└── Application Files/
+    └── FinanceDashboard_1_0_0_0/
+        └── ...
+```
 
-- Windows.
-- Microsoft Excel desktop installed.
-- Visual Studio with the **.NET desktop development** workload.
-- Visual Studio support for Office/SharePoint development and VSTO tooling.
-- The VSTO runtime required by the installed Office/Visual Studio version.
-- The .NET Framework 4.8 Developer Pack/Targeting Pack.
-- Access to the project dependencies through NuGet restore.
+It also uploads the publish folder as a GitHub Actions artifact named:
 
-> This is an Excel VSTO add-in, not a standalone executable. Run it from
-> Visual Studio so VSTO can launch Excel and load the add-in.
+``` text
+FinanceDashboard-VSTO-Publish
+```
 
-### 12.2 Open the solution
+A diagnostic artifact named `vsto-build-diagnostic` is also uploaded
+when available.
 
-1. Open Visual Studio.
-2. Select **File → Open → Project/Solution**.
-3. Browse to the repository root and open `FinanceDashboard.slnx`.
-4. Wait for Visual Studio to load the projects and restore NuGet packages.
-5. If package restore does not start automatically, right-click the
-   solution and select **Restore NuGet Packages** (if available).
+### S3 upload command
 
-The solution contains these projects:
+The deployment command used by the workflow is:
 
-- `FinanceDashboard` — VSTO Excel add-in and startup project.
-- `FinanceDashboard.Core` — domain models and calculation contracts.
-- `FinanceDashboard.Infrastructure` — Excel reading and dashboard output.
-- `FinanceDashboard.UI` — WPF task-pane interface.
-- `FinanceDashboard.Tests` — automated tests.
+``` powershell
+aws s3 sync "$publishDir/" "s3://$bucket/releases/latest/" `
+  --region $region `
+  --only-show-errors
+```
 
-### 12.3 Configure and build
+The command uploads the complete publish folder, not only the main DLL.
 
-1. In **Solution Explorer**, right-click the `FinanceDashboard` VSTO
-   project (the project containing `ThisAddIn.cs`).
-2. Select **Set as Startup Project**.
-3. Select **Build → Build Solution** (or press `Ctrl+Shift+B`).
-4. Resolve any build errors before starting the add-in.
-5. Optionally run the automated tests from **Test → Run All Tests**.
-   The test project can also be run with Visual Studio Test Explorer.
+It intentionally does not use `--delete`.
 
-### 12.4 Prepare the Excel workbook
+------------------------------------------------------------------------
 
-Create or open an Excel workbook containing worksheets with these exact
-names:
+## 7. Local AWS CLI setup using IAM Identity Center (SSO)
 
-- `Financials`
-- `Metrics`
-- `Dashboard`
+The developer machine uses AWS IAM Identity Center authentication, not
+IAM user access keys.
 
-The `Financials` and `Metrics` sheets must use the column layouts
-described in [Workbook structure](#2-workbook-structure). The `Dashboard`
-sheet is the output destination.
+The configured CLI profile is:
 
-Save the workbook as an Excel workbook (`.xlsx` or another supported
-Excel format). Keep the workbook open in the Excel instance launched by
-Visual Studio. If the add-in reads `Application.ActiveWorkbook`, make
-sure this workbook is active when you generate the dashboard.
+``` text
+FinanceDashboard
+```
 
-### 12.5 Start Excel and use the dashboard
+The configured SSO start URL is:
 
-1. In Visual Studio, press **F5** or select **Debug → Start Debugging**.
-2. Visual Studio should launch Excel with the Finance Dashboard add-in
-   loaded.
-3. Open the workbook prepared in the previous step in that Excel
-   instance, if it is not already open.
-4. Find the Finance Dashboard button on the Excel Ribbon.
-5. Click the Ribbon button to show the Finance Dashboard task pane.
-   The task pane is configured to start hidden; the Ribbon button toggles
-   it between visible and hidden.
-6. In the task pane, select:
-   - Metric (for example, Revenue, Loans, Expenses, or CostToIncome).
-   - Segment (a specific segment or All).
-   - Country (a specific country or All).
-   - Period type (Monthly or Quarterly).
-   - Number of periods.
-   - Chart type (Column, Line, or Area).
-7. Click **Generate Dashboard**.
-8. Review the generated results table and chart on the `Dashboard`
-   worksheet. The source `Financials` and `Metrics` sheets should remain
-   unchanged.
+``` text
+https://identitycenter.amazonaws.com/sso-ins-825923d4f8ed6837
+```
 
-### 12.6 Stop debugging
+The SSO Region is:
 
-When finished, close the Excel instance launched by Visual Studio or
-select **Debug → Stop Debugging** in Visual Studio. Do not terminate
-Excel while it is writing dashboard output.
+``` text
+ap-southeast-2
+```
 
-### 12.7 Running outside Visual Studio
+Note that the Identity Center SSO Region (`ap-southeast-2`) is different
+from the S3 bucket Region (`ap-south-1`).
 
-For normal use on another computer, the add-in must be deployed and
-installed using an appropriate VSTO deployment process. Pressing F5 is
-the development/debugging workflow; it is not a production installation
-method. Deployment details depend on the Office environment, signing
-certificate, and installation policy, so configure these with the
-organization's approved process.
+The account used is:
 
+``` text
+000476135841
+```
 
-## 13. Troubleshooting
+The configured permission set is:
 
-### Worksheet not found / Invalid index
+``` text
+AdministratorAccess
+```
 
-Check that the active workbook contains worksheets named exactly
-`Financials`, `Metrics`, and `Dashboard`. Ensure that this workbook is
-active when generating the dashboard.
+### 7.1 Authenticate
 
-### Task pane does not appear
+Run in PowerShell or CMD:
 
-Check that the AddIn project is the startup project, the CustomTaskPane
-is created at startup, and the Ribbon click handler calls the task-pane
-toggle method.
+``` powershell
+aws sso login --profile FinanceDashboard
+```
 
-### Generate Dashboard displays an error
+A browser window opens for authentication.
 
-The ViewModel catches exceptions from the controller call and exposes
-the message through `ErrorMessage`. Check the displayed message,
-workbook structure, and source data.
+### 7.2 Verify the caller identity
 
-### Cost-to-income differs from expectation
+``` powershell
+aws sts get-caller-identity --profile FinanceDashboard
+```
 
-Check the selected segment:
+Verify that the returned account is:
 
--   Specific segment: period Expenses total / period Revenue total.
--   All segments: arithmetic average of segment-level ratios.
+``` text
+000476135841
+```
 
-### Period totals look unexpected
+### 7.3 List S3 package files
 
-Check the metric's financial behavior:
+``` powershell
+aws s3 ls s3://finance-dashboard-release-v1/releases/latest/ `
+  --recursive `
+  --profile FinanceDashboard
+```
 
--   Loans: end-of-period balance.
--   Revenue and Expenses: sum available monthly observations.
+### 7.4 Download the package
 
-Also check missing source cells and partial periods.
+Create a local destination directory:
 
-## 14. Design principles
+``` powershell
+New-Item -ItemType Directory -Force -Path ".\FinanceDashboard-Publish"
+```
 
--   **Separation of concerns:** UI, calculations, Excel access, and
-    add-in lifecycle are separated.
--   **Dependency inversion:** UI depends on `IDashboardController`, not
-    `DashboardController`.
--   **Constructor injection:** required dependencies are supplied when
-    objects are created.
--   **Testability:** Core interfaces allow business logic to be tested
-    without Excel UI components.
--   **Source protection:** source worksheets are read; dashboard output
-    is written separately.
--   **Financial semantics:** balance metrics, flow metrics, and derived
-    ratios use different calculation rules.
+Download the complete package:
 
-## 15. Items to verify against the final source code
+``` powershell
+aws s3 sync `
+  s3://finance-dashboard-release-v1/releases/latest/ `
+  .\FinanceDashboard-Publish\ `
+  --profile FinanceDashboard
+```
 
-The project decisions above are documented, but these implementation
-details should be checked in code and covered by tests before production
-use:
+### 7.5 Verify the manifest
 
-1.  What happens when a Loans quarter-end observation is blank: blank
-    result or a prior observation fallback?
-2.  Whether the All-segment Cost-to-income average excludes segments
-    with unavailable ratios.
-3.  Whether a calendar period with missing months is returned as a
-    partial flow total.
-4.  Whether percentage formatting and chart labels are correct in the
-    Excel output.
-5.  Whether the active workbook provider always points to the intended
-    workbook during generation.
+``` powershell
+Test-Path ".\FinanceDashboard-Publish\FinanceDashboard.vsto"
+```
+
+Expected output:
+
+``` text
+True
+```
+
+------------------------------------------------------------------------
+
+## 8. Install the VSTO add-in on Windows
+
+### 8.1 Check VSTO Runtime installer
+
+The user initially ran PowerShell syntax in Command Prompt. PowerShell
+variables such as `$vstoInstaller` and commands such as `Test-Path` are
+not CMD commands.
+
+In CMD, check the 64-bit Common Files location:
+
+``` cmd
+if exist "%CommonProgramFiles%\Microsoft Shared\VSTO\10.0\VSTOInstaller.exe" (echo VSTO Runtime FOUND) else (echo VSTO Runtime NOT FOUND)
+```
+
+If needed, check the 32-bit Common Files location:
+
+``` cmd
+if exist "%CommonProgramFiles(x86)%\Microsoft Shared\VSTO\10.0\VSTOInstaller.exe" (echo VSTO Runtime FOUND) else (echo VSTO Runtime NOT FOUND)
+```
+
+The VSTO installer was found on the test machine.
+
+### 8.2 Locate the manifest
+
+From the project or download directory, search for the manifest:
+
+``` cmd
+dir /s /b FinanceDashboard.vsto
+```
+
+Use the actual path returned by this command. The manifest must be in
+the downloaded publish folder alongside its relative `Application Files`
+directory.
+
+### 8.3 Install
+
+Example command (adjust the path to the actual downloaded folder):
+
+``` cmd
+"%CommonProgramFiles%\Microsoft Shared\VSTO\10.0\VSTOInstaller.exe" /i "C:\Users\z0053r4n\Source\repos\FinanceDashboard\FinanceDashboard-Publish\FinanceDashboard.vsto"
+```
+
+The first attempt failed because the installer was pointed at the
+repository root, where the `.vsto` file did not exist. Searching for the
+actual manifest and using its correct path resolved the missing-file
+issue. Installation then completed successfully.
+
+### 8.4 Verify in Excel
+
+1.  Open Microsoft Excel.
+2.  Select **File → Options → Add-ins**.
+3.  At the bottom, choose **COM Add-ins**.
+4.  Click **Go**.
+5.  Confirm FinanceDashboard is listed and enabled.
+6.  Open a workbook and test the add-in ribbon and task pane.
+
+The add-in was installed and verified working in Excel on the test
+machine.
+
+------------------------------------------------------------------------
+
+## 9. Troubleshooting notes
+
+### PowerShell commands entered in CMD
+
+**Symptom:**
+
+``` text
+'$vstoInstaller' is not recognized as an internal or external command
+```
+
+**Cause:** PowerShell syntax was entered in Command Prompt.
+
+**Fix:** Either open PowerShell by typing `powershell` in CMD, or use
+CMD-compatible commands.
+
+### VSTO manifest not found
+
+**Symptom:**
+
+``` text
+Could not find file '...\FinanceDashboard.vsto'
+```
+
+**Cause:** The VSTO installer was pointed to the repository root rather
+than the downloaded publish directory.
+
+**Fix:**
+
+``` cmd
+dir /s /b FinanceDashboard.vsto
+```
+
+Then run `VSTOInstaller.exe /i` with the exact manifest path.
+
+### AWS SSO token expired
+
+If AWS CLI reports that the SSO token has expired, authenticate again:
+
+``` powershell
+aws sso login --profile FinanceDashboard
+```
+
+Then retry the AWS CLI command.
+
+### GitHub OIDC authentication fails
+
+Check:
+
+-   Workflow permission includes `id-token: write`.
+-   The repository variables contain the correct role ARN and region.
+-   The AWS IAM role trust policy matches the actual GitHub OIDC `sub`
+    and `aud` claims.
+-   The role has the required S3 permissions.
+
+### Build or publish fails
+
+Download the `vsto-build-diagnostic` artifact from the GitHub Actions
+run and inspect the MSBuild diagnostic log.
+
+------------------------------------------------------------------------
+
+## 10. Security and production considerations
+
+### Temporary signing certificate
+
+The current CI workflow generates a new self-signed certificate on each
+run and removes it from the runner after the workflow.
+
+This proved that the CI build and publish process can sign the
+manifests, but it is **not a production-ready signing strategy**.
+
+For production distribution:
+
+-   Use a stable code-signing certificate trusted by the target Windows
+    machines.
+-   Protect the private key.
+-   Configure the certificate securely in the build environment.
+-   Establish the appropriate publisher trust on target machines.
+-   Test installation and upgrade behavior on a clean Windows machine.
+
+Do not commit the PFX file or its password to the repository.
+
+### S3 security
+
+-   Keep S3 Block Public Access enabled.
+-   Keep the bucket private.
+-   Use IAM roles and SSO for authenticated access.
+-   Avoid permanent AWS access keys in GitHub.
+-   Grant only the S3 permissions required by the deployment.
+-   Do not grant delete permissions unless a future deployment
+    requirement needs them.
+
+### VSTO deployment behavior
+
+The published manifest in the tested package used a relative
+`Application Files` path and did not contain a deployment-provider URL.
+The package was installed from a local downloaded folder.
+
+This project currently uses S3 as private package storage, not as a
+configured public ClickOnce update endpoint.
+
+------------------------------------------------------------------------
+
+## 11. Completed work and next improvements
+
+### Completed and tested
+
+-   [x] Created the private S3 bucket in `ap-south-1`.
+-   [x] Enabled S3 Block Public Access.
+-   [x] Enabled SSE-S3 encryption.
+-   [x] Configured GitHub OIDC provider and IAM deployment role.
+-   [x] Configured GitHub repository variables.
+-   [x] Created and passed the separate AWS OIDC test workflow.
+-   [x] Built the VSTO project on a Windows GitHub Actions runner.
+-   [x] Generated a temporary CI signing certificate.
+-   [x] Published the complete VSTO package.
+-   [x] Verified the `.vsto` manifest and `Application Files` directory.
+-   [x] Uploaded the package to private S3.
+-   [x] Authenticated locally using AWS SSO.
+-   [x] Downloaded the package using AWS CLI.
+-   [x] Installed the VSTO add-in using VSTOInstaller.
+-   [x] Verified the add-in works in Excel.
+
+### Planned improvements --- not yet completed
+
+-   [ ] Add immutable/versioned release folders such as
+    `releases/v1.0.0/`.
+-   [ ] Update a `latest` release pointer or prefix after a successful
+    versioned upload.
+-   [ ] Replace the temporary self-signed certificate with a stable
+    trusted code-signing certificate.
+-   [ ] Consider automatic deployment on merge to `main`, after deciding
+    the release and approval policy.
+-   [ ] Add a documented rollback procedure and test it.
+-   [ ] Test installation and upgrade on a clean Windows machine.
+
+------------------------------------------------------------------------
+
+## 12. Interview explanation
+
+### Short project explanation
+
+"I implemented a CI/CD deployment pipeline for a C# Excel VSTO add-in
+using GitHub Actions and AWS. The application is built and published on
+a Windows GitHub Actions runner using Visual Studio MSBuild. GitHub
+Actions authenticates to AWS through OpenID Connect and assumes a
+restricted IAM role, avoiding long-lived AWS access keys. The complete
+VSTO publish package is uploaded to a private S3 bucket with public
+access blocked and server-side encryption enabled. Developers
+authenticate using AWS IAM Identity Center and AWS CLI to download the
+package and install it using the VSTO Installer. I also created a
+separate OIDC test workflow to validate GitHub-to-AWS authentication
+independently."
+
+### Likely interviewer questions
+
+**1. Why did you use GitHub OIDC instead of AWS access keys?**
+
+OIDC provides short-lived role credentials through AWS STS. It avoids
+storing long-lived IAM access keys in GitHub repository secrets.
+
+**2. Why does the build run on Windows?**
+
+The project is a Windows Excel VSTO add-in and depends on Visual Studio
+MSBuild and Office/VSTO build targets.
+
+**3. Why store the package in S3?**
+
+S3 provides durable, private, encrypted object storage for distributing
+build artifacts without hosting an application server.
+
+**4. Why use `aws s3 sync`?**
+
+It copies the contents of the local publish directory to the S3 prefix
+and transfers new or changed files. We do not use `--delete`, so the
+command does not intentionally remove remote objects.
+
+**5. What does `id-token: write` do?**
+
+It allows GitHub Actions to request an OIDC identity token. AWS
+validates the token against the configured identity provider and role
+trust policy.
+
+**6. What is the purpose of the IAM role?**
+
+It defines which GitHub workflow identity can assume the role and which
+AWS actions that workflow can perform.
+
+**7. Why is the S3 bucket private?**
+
+The deployment package is intended for authenticated developers or
+users, not public distribution.
+
+**8. What is the difference between build and publish?**
+
+Build compiles the application assemblies. VSTO publish generates the
+deployment manifest and the complete set of application files required
+for deployment.
+
+**9. Why is a stable signing certificate needed?**
+
+A stable trusted signing identity helps Windows users verify the
+publisher and supports a consistent trust and upgrade experience. The
+temporary CI certificate is only a pipeline-testing solution.
+
+**10. How would you implement rollback?**
+
+Keep immutable versioned release packages in S3, identify the last known
+good version, and download or redeploy that package.
+
+------------------------------------------------------------------------
+
+## 13. Useful command reference
+
+  -------------------------------------------------------------------------------------------------------------------------------------------------------------
+  Task                                Command
+  ----------------------------------- -------------------------------------------------------------------------------------------------------------------------
+  Login to AWS SSO                    `aws sso login --profile FinanceDashboard`
+
+  Verify AWS identity                 `aws sts get-caller-identity --profile FinanceDashboard`
+
+  List S3 package                     `aws s3 ls s3://finance-dashboard-release-v1/releases/latest/ --recursive --profile FinanceDashboard`
+
+  Download package                    `aws s3 sync s3://finance-dashboard-release-v1/releases/latest/ .\FinanceDashboard-Publish\ --profile FinanceDashboard`
+
+  Search for manifest                 `dir /s /b FinanceDashboard.vsto`
+
+  Check manifest in PowerShell        `Test-Path ".\FinanceDashboard-Publish\FinanceDashboard.vsto"`
+
+  Check VSTO installer in CMD         `if exist "%CommonProgramFiles%\Microsoft Shared\VSTO\10.0\VSTOInstaller.exe" (echo FOUND) else (echo NOT FOUND)`
+  -------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+------------------------------------------------------------------------
+
+## Final project summary
+
+**Project:** FinanceDashboard --- AWS CI/CD Deployment for Excel VSTO
+Add-in
+
+**Outcome:** Successfully built and published the VSTO add-in through
+GitHub Actions, authenticated to AWS using OIDC, uploaded the package to
+private S3, downloaded it using AWS SSO and AWS CLI, and installed and
+verified it in Microsoft Excel.
+
+**Important distinction:** The pipeline and installation flow have been
+tested successfully. Versioned releases, stable production signing, and
+automated release-on-merge are future improvements.
