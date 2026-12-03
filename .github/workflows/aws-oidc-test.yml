@@ -1,0 +1,29 @@
+
+name: Test AWS OIDC Connection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  test-aws-connection:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Upload test file to S3
+        run: |
+          echo "GitHub OIDC connection successful" > oidc-test.txt
+          aws s3 cp oidc-test.txt \
+            s3://${{ vars.S3_BUCKET }}/releases/oidc-test.txt
