@@ -1,0 +1,49 @@
+
+name: Test FinanceDashboard VSTO Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate Visual Studio
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -property installationPath
+          $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
+
+          Write-Host "MSBuild: $msbuild"
+          & $msbuild -version
+
+      - name: Setup NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Restore and Build FinanceDashboard
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -property installationPath
+          $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
+
+          & $msbuild FinanceDashboard/FinanceDashboard.csproj `
+            /restore `
+            /t:Build `
+            /p:Configuration=Release `
+            /p:Platform=AnyCPU `
+            /p:SignManifests=false `
+            /p:BootstrapperEnabled=false `
+            /v:minimal
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "FinanceDashboard build failed"
+          }
