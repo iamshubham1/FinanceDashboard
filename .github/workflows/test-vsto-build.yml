@@ -12,7 +12,7 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      # Step 1: Download source code
+      # Step 1: Checkout source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -42,7 +42,7 @@ jobs:
           Write-Host "MSBuild: $msbuild"
           & $msbuild -version
 
-      # Step 4: Restore packages.config dependencies
+      # Step 4: Restore legacy packages.config dependencies
       - name: Restore legacy NuGet packages
         shell: pwsh
         run: |
@@ -54,7 +54,27 @@ jobs:
             throw "Legacy NuGet package restore failed"
           }
 
-      # Step 5: Restore SDK-style PackageReference dependencies and build VSTO
+      # Step 5: Disable Fusion Assembly Binding Logs
+      - name: Disable Fusion Assembly Binding Logs
+        shell: pwsh
+        run: |
+          $registryPaths = @(
+            "HKLM:\SOFTWARE\Microsoft\Fusion",
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Fusion"
+          )
+
+          foreach ($path in $registryPaths) {
+            if (Test-Path $path) {
+              Remove-ItemProperty `
+                -Path $path `
+                -Name EnableLog `
+                -ErrorAction SilentlyContinue
+
+              Write-Host "Checked registry path: $path"
+            }
+          }
+
+      # Step 6: Restore SDK-style dependencies and build VSTO
       - name: Restore and Build FinanceDashboard
         shell: pwsh
         run: |
@@ -71,7 +91,7 @@ jobs:
             throw "FinanceDashboard build failed"
           }
 
-      # Step 6: Confirm build output
+      # Step 7: Verify build output
       - name: Verify build output
         shell: pwsh
         run: |
@@ -81,5 +101,7 @@ jobs:
             throw "Build output not found: $output"
           }
 
-          Write-Host "Build successful!"
-          Get-Item $output | Format-List FullName, Length, LastWriteTime
+          Write-Host "Build output verified successfully"
+
+          Get-Item $output |
+            Format-List FullName, Length, LastWriteTime
