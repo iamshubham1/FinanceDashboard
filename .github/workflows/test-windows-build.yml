@@ -1,0 +1,53 @@
+
+name: Test Windows VSTO Build Environment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-build-tools:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check MSBuild
+        shell: pwsh
+        run: |
+          $msbuild = Get-Command msbuild -ErrorAction SilentlyContinue
+
+          if ($null -eq $msbuild) {
+            throw "MSBuild is not available"
+          }
+
+          msbuild -version
+
+      - name: Check VSTO targets
+        shell: pwsh
+        run: |
+          $paths = @(
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\MSBuild\Microsoft\VisualStudio\v17.0\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets",
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional\MSBuild\Microsoft\VisualStudio\v17.0\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets",
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\MSBuild\Microsoft\VisualStudio\v17.0\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets"
+          )
+
+          $found = $paths | Where-Object { Test-Path $_ }
+
+          if (-not $found) {
+            Write-Host "VSTO targets not found on this runner."
+            exit 1
+          }
+
+          Write-Host "VSTO targets found:"
+          $found
+
+      - name: Check .NET Framework 4.8
+        shell: pwsh
+        run: |
+          Get-ItemProperty `
+            "HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" |
+            Select-Object Release, Version
