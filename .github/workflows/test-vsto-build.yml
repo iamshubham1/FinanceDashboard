@@ -12,15 +12,15 @@ jobs:
     runs-on: windows-2022
 
     steps:
-      # Step 1: Checkout source code
+      # 1. Checkout source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Step 2: Install NuGet CLI
+      # 2. Setup NuGet
       - name: Setup NuGet
         uses: NuGet/setup-nuget@v2
 
-      # Step 3: Locate Visual Studio MSBuild
+      # 3. Locate Visual Studio MSBuild
       - name: Locate Visual Studio MSBuild
         shell: pwsh
         run: |
@@ -44,7 +44,7 @@ jobs:
 
           & $msbuild -version
 
-      # Step 4: Restore legacy NuGet packages
+      # 4. Restore legacy NuGet packages
       - name: Restore legacy NuGet packages
         shell: pwsh
         run: |
@@ -56,33 +56,37 @@ jobs:
             throw "Legacy NuGet package restore failed"
           }
 
-      # Step 5: Diagnose VSTO reference assemblies
-      - name: Diagnose VSTO reference assemblies
+      # 5. Generate temporary signing certificate
+      - name: Generate temporary VSTO signing certificate
         shell: pwsh
         run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products '*' -property installationPath
+          $password = [Guid]::NewGuid().ToString("N")
+          $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
 
-          Write-Host "Visual Studio: $vsPath"
+          $cert = New-SelfSignedCertificate `
+            -Subject "CN=FinanceDashboard-CI" `
+            -CertStoreLocation "Cert:\CurrentUser\My" `
+            -KeyAlgorithm RSA `
+            -KeyLength 2048 `
+            -KeyExportPolicy Exportable `
+            -NotAfter (Get-Date).AddDays(2)
 
-          $searchPaths = @(
-            "$vsPath\Common7\IDE\ReferenceAssemblies\v4.0",
-            "$vsPath\MSBuild\Microsoft\VisualStudio\v18.0\OfficeTools"
-          )
+          $pfxPath = Join-Path $env:RUNNER_TEMP "FinanceDashboard-CI.pfx"
 
-          foreach ($path in $searchPaths) {
-            Write-Host "`nChecking: $path"
+          Export-PfxCertificate `
+            -Cert $cert `
+            -FilePath $pfxPath `
+            -Password $securePassword | Out-Null
 
-            if (Test-Path $path) {
-              Get-ChildItem $path -Filter "Microsoft.VisualStudio.Tools.Applications*.dll" |
-                Select-Object Name, FullName
-            }
-            else {
-              Write-Host "Directory not found"
-            }
-          }
+          "::add-mask::$password"
 
-      # Step 6: Restore and build VSTO project
+          "VSTO_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File $env:GITHUB_ENV -Append
+          "VSTO_CERT_PATH=$pfxPath" | Out-File $env:GITHUB_ENV -Append
+          "VSTO_CERT_PASSWORD=$password" | Out-File $env:GITHUB_ENV -Append
+
+          Write-Host "Temporary signing certificate generated successfully."
+
+      # 6. Build FinanceDashboard
       - name: Restore and Build FinanceDashboard
         shell: pwsh
         run: |
@@ -92,7 +96,10 @@ jobs:
             /p:Configuration=Release `
             /p:Platform=AnyCPU `
             /p:BootstrapperEnabled=false `
-            /p:SignManifests=false `
+            /p:SignManifests=true `
+            /p:ManifestKeyFile="$env:VSTO_CERT_PATH" `
+            /p:ManifestCertificateThumbprint="$env:VSTO_CERT_THUMBPRINT" `
+            /p:ManifestKeyPassword="$env:VSTO_CERT_PASSWORD" `
             /v:diag *> vsto-build.log
 
           $buildExitCode = $LASTEXITCODE
@@ -100,14 +107,14 @@ jobs:
           Write-Host "========== BUILD ERROR DETAILS =========="
 
           Select-String -Path vsto-build.log `
-            -Pattern "MSB4018|MSB3323|MSB3327|Exception|Fusion|OfficeTools|InnerException|FileNotFoundException|FileLoadException" `
+            -Pattern "MSB4018|MSB3323|MSB3327|Exception|Fusion|OfficeTools|InnerException|FileNotFoundException|FileLoadException|error :" `
             -Context 10,25
 
           if ($buildExitCode -ne 0) {
             throw "FinanceDashboard build failed. Download vsto-build-diagnostic artifact."
           }
 
-      # Step 7: Verify build output
+      # 7. Verify build output
       - name: Verify build output
         shell: pwsh
         run: |
@@ -119,7 +126,7 @@ jobs:
 
           Write-Host "Build successful: $output"
 
-      # Step 8: Upload diagnostic log
+      # 8. Upload diagnostic log
       - name: Upload diagnostic log
         if: always()
         uses: actions/upload-artifact@v4
@@ -127,3 +134,21 @@ jobs:
           name: vsto-build-diagnostic
           path: vsto-build.log
           if-no-files-found: ignore
+
+      # 9. Remove temporary certificate
+      - name: Remove temporary signing certificate
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:VSTO_CERT_THUMBPRINT) {
+            Remove-Item `
+              "Cert:\CurrentUser\My\$env:VSTO_CERT_THUMBPRINT" `
+              -Force `
+              -ErrorAction SilentlyContinue
+          }
+
+          if ($env:VSTO_CERT_PATH -and (Test-Path $env:VSTO_CERT_PATH)) {
+            Remove-Item $env:VSTO_CERT_PATH -Force
+          }
+
+          Write-Host "Temporary certificate cleanup completed."
