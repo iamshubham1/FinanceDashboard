@@ -97,9 +97,9 @@ jobs:
             /p:Platform=AnyCPU `
             /p:BootstrapperEnabled=false `
             /p:SignManifests=true `
-            /p:ManifestKeyFile="$env:VSTO_CERT_PATH" `
-            /p:ManifestCertificateThumbprint="$env:VSTO_CERT_THUMBPRINT" `
-            /p:ManifestKeyPassword="$env:VSTO_CERT_PASSWORD" `
+            "/p:ManifestKeyFile=$env:VSTO_CERT_PATH" `
+            "/p:ManifestCertificateThumbprint=$env:VSTO_CERT_THUMBPRINT" `
+            "/p:ManifestKeyPassword=$env:VSTO_CERT_PASSWORD" `
             /v:diag *> vsto-build.log
 
           $buildExitCode = $LASTEXITCODE
@@ -114,6 +114,8 @@ jobs:
             throw "FinanceDashboard build failed. Download vsto-build-diagnostic artifact."
           }
 
+          Write-Host "Build completed successfully."
+
       # 7. Verify build output
       - name: Verify build output
         shell: pwsh
@@ -126,7 +128,71 @@ jobs:
 
           Write-Host "Build successful: $output"
 
-      # 8. Upload diagnostic log
+      # 8. Publish complete VSTO package
+      - name: Publish FinanceDashboard VSTO
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path $env:GITHUB_WORKSPACE "publish"
+
+          if (Test-Path $publishDir) {
+            Remove-Item $publishDir -Recurse -Force
+          }
+
+          New-Item -ItemType Directory -Path $publishDir -Force | Out-Null
+
+          & $env:MSBUILD_PATH FinanceDashboard/FinanceDashboard.csproj `
+            /t:Publish `
+            /p:Configuration=Release `
+            /p:Platform=AnyCPU `
+            /p:BootstrapperEnabled=false `
+            "/p:PublishDir=$publishDir\" `
+            "/p:PublishUrl=$publishDir\" `
+            /p:SignManifests=true `
+            "/p:ManifestKeyFile=$env:VSTO_CERT_PATH" `
+            "/p:ManifestCertificateThumbprint=$env:VSTO_CERT_THUMBPRINT" `
+            "/p:ManifestKeyPassword=$env:VSTO_CERT_PASSWORD" `
+            /v:minimal
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "VSTO publishing failed"
+          }
+
+          Write-Host "VSTO publishing completed."
+
+      # 9. Verify VSTO publish output
+      - name: Verify VSTO publish output
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path $env:GITHUB_WORKSPACE "publish"
+
+          $manifest = Join-Path $publishDir "FinanceDashboard.vsto"
+          $applicationFiles = Join-Path $publishDir "Application Files"
+
+          if (-not (Test-Path $manifest)) {
+            throw "FinanceDashboard.vsto was not generated"
+          }
+
+          if (-not (Test-Path $applicationFiles)) {
+            throw "Application Files folder was not generated"
+          }
+
+          Write-Host "VSTO manifest found."
+          Write-Host "Application Files folder found."
+
+          Get-ChildItem $publishDir -Recurse |
+            Select-Object FullName, Length |
+            Format-Table -AutoSize
+
+      # 10. Upload complete VSTO publish artifact
+      - name: Upload VSTO publish artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinanceDashboard-VSTO-Publish
+          path: publish/
+          if-no-files-found: error
+          retention-days: 7
+
+      # 11. Upload diagnostic log
       - name: Upload diagnostic log
         if: always()
         uses: actions/upload-artifact@v4
@@ -134,9 +200,10 @@ jobs:
           name: vsto-build-diagnostic
           path: vsto-build.log
           if-no-files-found: ignore
+          retention-days: 7
 
-      # 9. Remove temporary certificate
-      - name: Remove temporary signing certificate
+      # 12. Remove temporary certificate
+      - name: Remove temporary certificate
         if: always()
         shell: pwsh
         run: |
