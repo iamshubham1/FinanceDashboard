@@ -1,30 +1,41 @@
 
-name: Test FinanceDashboard VSTO Build
+name: FinanceDashboard VSTO Build and Deploy
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: windows-2022
 
     steps:
-      # 1. Checkout source code
+
+      # --------------------------------------------------
+      # 1. Checkout repository
+      # --------------------------------------------------
       - name: Checkout repository
         uses: actions/checkout@v4
 
+
+      # --------------------------------------------------
       # 2. Setup NuGet
+      # --------------------------------------------------
       - name: Setup NuGet
         uses: NuGet/setup-nuget@v2
 
+
+      # --------------------------------------------------
       # 3. Locate Visual Studio MSBuild
+      # --------------------------------------------------
       - name: Locate Visual Studio MSBuild
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+
           $vsPath = & $vswhere -latest -products '*' -property installationPath
 
           if (-not $vsPath) {
@@ -44,7 +55,10 @@ jobs:
 
           & $msbuild -version
 
+
+      # --------------------------------------------------
       # 4. Restore legacy NuGet packages
+      # --------------------------------------------------
       - name: Restore legacy NuGet packages
         shell: pwsh
         run: |
@@ -56,12 +70,19 @@ jobs:
             throw "Legacy NuGet package restore failed"
           }
 
+
+      # --------------------------------------------------
       # 5. Generate temporary signing certificate
+      # --------------------------------------------------
       - name: Generate temporary VSTO signing certificate
         shell: pwsh
         run: |
           $password = [Guid]::NewGuid().ToString("N")
-          $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+
+          $securePassword = ConvertTo-SecureString `
+            $password `
+            -AsPlainText `
+            -Force
 
           $cert = New-SelfSignedCertificate `
             -Subject "CN=FinanceDashboard-CI" `
@@ -80,14 +101,22 @@ jobs:
 
           "::add-mask::$password"
 
-          "VSTO_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File $env:GITHUB_ENV -Append
-          "VSTO_CERT_PATH=$pfxPath" | Out-File $env:GITHUB_ENV -Append
-          "VSTO_CERT_PASSWORD=$password" | Out-File $env:GITHUB_ENV -Append
+          "VSTO_CERT_THUMBPRINT=$($cert.Thumbprint)" |
+            Out-File $env:GITHUB_ENV -Append
+
+          "VSTO_CERT_PATH=$pfxPath" |
+            Out-File $env:GITHUB_ENV -Append
+
+          "VSTO_CERT_PASSWORD=$password" |
+            Out-File $env:GITHUB_ENV -Append
 
           Write-Host "Temporary signing certificate generated successfully."
 
+
+      # --------------------------------------------------
       # 6. Build FinanceDashboard
-      - name: Restore and Build FinanceDashboard
+      # --------------------------------------------------
+      - name: Build FinanceDashboard
         shell: pwsh
         run: |
           & $env:MSBUILD_PATH FinanceDashboard/FinanceDashboard.csproj `
@@ -111,12 +140,15 @@ jobs:
             -Context 10,25
 
           if ($buildExitCode -ne 0) {
-            throw "FinanceDashboard build failed. Download vsto-build-diagnostic artifact."
+            throw "FinanceDashboard build failed"
           }
 
           Write-Host "Build completed successfully."
 
+
+      # --------------------------------------------------
       # 7. Verify build output
+      # --------------------------------------------------
       - name: Verify build output
         shell: pwsh
         run: |
@@ -128,7 +160,10 @@ jobs:
 
           Write-Host "Build successful: $output"
 
+
+      # --------------------------------------------------
       # 8. Publish complete VSTO package
+      # --------------------------------------------------
       - name: Publish FinanceDashboard VSTO
         shell: pwsh
         run: |
@@ -159,13 +194,17 @@ jobs:
 
           Write-Host "VSTO publishing completed."
 
+
+      # --------------------------------------------------
       # 9. Verify VSTO publish output
+      # --------------------------------------------------
       - name: Verify VSTO publish output
         shell: pwsh
         run: |
           $publishDir = Join-Path $env:GITHUB_WORKSPACE "publish"
 
           $manifest = Join-Path $publishDir "FinanceDashboard.vsto"
+
           $applicationFiles = Join-Path $publishDir "Application Files"
 
           if (-not (Test-Path $manifest)) {
@@ -176,14 +215,75 @@ jobs:
             throw "Application Files folder was not generated"
           }
 
+          $files = Get-ChildItem $publishDir -Recurse -File
+
+          if ($files.Count -eq 0) {
+            throw "Publish directory is empty"
+          }
+
           Write-Host "VSTO manifest found."
           Write-Host "Application Files folder found."
+          Write-Host "Total files: $($files.Count)"
 
           Get-ChildItem $publishDir -Recurse |
             Select-Object FullName, Length |
             Format-Table -AutoSize
 
-      # 10. Upload complete VSTO publish artifact
+
+      # --------------------------------------------------
+      # 10. Configure AWS credentials using OIDC
+      # --------------------------------------------------
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+
+      # --------------------------------------------------
+      # 11. Verify AWS authentication
+      # --------------------------------------------------
+      - name: Verify AWS authentication
+        shell: pwsh
+        run: |
+          aws sts get-caller-identity
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "AWS authentication failed"
+          }
+
+
+      # --------------------------------------------------
+      # 12. Upload VSTO package to private S3
+      # --------------------------------------------------
+      - name: Upload VSTO package to S3
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path $env:GITHUB_WORKSPACE "publish"
+
+          $bucket = "${{ vars.S3_BUCKET }}"
+
+          $region = "${{ vars.AWS_REGION }}"
+
+          if (-not (Test-Path $publishDir)) {
+            throw "Publish directory not found"
+          }
+
+          aws s3 sync "$publishDir/" "s3://$bucket/releases/latest/" `
+            --region $region `
+            --only-show-errors
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "S3 upload failed"
+          }
+
+          Write-Host "VSTO package uploaded successfully."
+          Write-Host "Destination: s3://$bucket/releases/latest/"
+
+
+      # --------------------------------------------------
+      # 13. Upload GitHub Actions artifact
+      # --------------------------------------------------
       - name: Upload VSTO publish artifact
         uses: actions/upload-artifact@v4
         with:
@@ -192,7 +292,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # 11. Upload diagnostic log
+
+      # --------------------------------------------------
+      # 14. Upload diagnostic log
+      # --------------------------------------------------
       - name: Upload diagnostic log
         if: always()
         uses: actions/upload-artifact@v4
@@ -202,8 +305,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # 12. Remove temporary certificate
-      - name: Remove temporary certificate
+
+      # --------------------------------------------------
+      # 15. Remove temporary signing certificate
+      # --------------------------------------------------
+      - name: Remove temporary signing certificate
         if: always()
         shell: pwsh
         run: |
