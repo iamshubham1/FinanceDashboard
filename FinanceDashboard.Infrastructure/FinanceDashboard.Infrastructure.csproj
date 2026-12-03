@@ -11,15 +11,14 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\FinanceDashboard.Core\FinanceDashboard.Core.csproj" />
+	  <ProjectReference Include="..\FinanceDashboard.Core\FinanceDashboard.Core.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>
-		<Reference Include="Microsoft.Office.Interop.Excel">
-			<HintPath>C:\Program Files (x86)\Microsoft Visual Studio\Shared\Visual Studio Tools for Office\PIA\Office15\Microsoft.Office.Interop.Excel.dll</HintPath>
+		<PackageReference Include="Microsoft.Office.Interop.Excel"
+						  Version="15.0.4795.1001">
 			<EmbedInteropTypes>False</EmbedInteropTypes>
-			<Private>True</Private>
-		</Reference>
+		</PackageReference>
 	</ItemGroup>
 
 </Project>
