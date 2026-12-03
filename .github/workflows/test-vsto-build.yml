@@ -15,32 +15,37 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Locate Visual Studio
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products '*' -property installationPath
-          $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
-
-          Write-Host "MSBuild: $msbuild"
-          & $msbuild -version
-
       - name: Setup NuGet
         uses: NuGet/setup-nuget@v2
 
-      - name: Restore and Build FinanceDashboard
+      - name: Locate Visual Studio MSBuild
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -products '*' -property installationPath
           $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
 
-          & $msbuild FinanceDashboard/FinanceDashboard.csproj `
-            /restore `
+          "MSBUILD_PATH=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "MSBuild: $msbuild"
+
+      - name: Restore legacy NuGet packages
+        shell: pwsh
+        run: |
+          nuget restore FinanceDashboard/FinanceDashboard.csproj `
+            -PackagesDirectory packages `
+            -NonInteractive
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "NuGet restore failed"
+          }
+
+      - name: Build FinanceDashboard
+        shell: pwsh
+        run: |
+          & $env:MSBUILD_PATH FinanceDashboard/FinanceDashboard.csproj `
             /t:Build `
             /p:Configuration=Release `
             /p:Platform=AnyCPU `
-            /p:SignManifests=false `
             /p:BootstrapperEnabled=false `
             /v:minimal
 
