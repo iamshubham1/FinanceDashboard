@@ -1,5 +1,5 @@
 
-name: Test Windows VSTO Build Environment
+name: Diagnose Windows VSTO Build Environment
 
 on:
   workflow_dispatch:
@@ -15,39 +15,54 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check MSBuild
+      - name: Locate Visual Studio and MSBuild
         shell: pwsh
         run: |
-          $msbuild = Get-Command msbuild -ErrorAction SilentlyContinue
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 
-          if ($null -eq $msbuild) {
-            throw "MSBuild is not available"
+          if (-not (Test-Path $vswhere)) {
+            throw "vswhere.exe not found"
           }
 
-          msbuild -version
+          $vsPath = & $vswhere -latest -products '*' -property installationPath
 
-      - name: Check VSTO targets
+          if (-not $vsPath) {
+            throw "Visual Studio installation not found"
+          }
+
+          Write-Host "Visual Studio: $vsPath"
+
+          $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
+
+          if (-not (Test-Path $msbuild)) {
+            throw "MSBuild.exe not found at $msbuild"
+          }
+
+          Write-Host "MSBuild found: $msbuild"
+          & $msbuild -version
+
+      - name: Locate VSTO targets
         shell: pwsh
         run: |
-          $paths = @(
-            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\MSBuild\Microsoft\VisualStudio\v17.0\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets",
-            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional\MSBuild\Microsoft\VisualStudio\v17.0\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets",
-            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\MSBuild\Microsoft\VisualStudio\v17.0\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets"
-          )
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -property installationPath
 
-          $found = $paths | Where-Object { Test-Path $_ }
+          $targets = Join-Path $vsPath "MSBuild\Microsoft\VisualStudio\v17.0\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets"
 
-          if (-not $found) {
-            Write-Host "VSTO targets not found on this runner."
-            exit 1
+          if (Test-Path $targets) {
+            Write-Host "VSTO targets found: $targets"
           }
+          else {
+            Write-Host "VSTO targets not found in the latest Visual Studio installation."
+            Write-Host "Checking other installed Visual Studio versions..."
 
-          Write-Host "VSTO targets found:"
-          $found
+            Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter Microsoft.VisualStudio.Tools.Office.targets -ErrorAction SilentlyContinue |
+              Select-Object -ExpandProperty FullName
+          }
 
       - name: Check .NET Framework 4.8
         shell: pwsh
         run: |
-          Get-ItemProperty `
-            "HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" |
-            Select-Object Release, Version
+          $framework = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full"
+          Write-Host "Framework version: $($framework.Version)"
+          Write-Host "Framework release: $($framework.Release)"
