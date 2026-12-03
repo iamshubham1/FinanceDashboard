@@ -56,25 +56,6 @@ jobs:
             throw "Legacy NuGet package restore failed"
           }
 
-      # Step 5: Check Fusion registry settings
-      - name: Check Fusion Assembly Binding Logs
-        shell: pwsh
-        run: |
-          $registryPaths = @(
-            "HKLM\SOFTWARE\Microsoft\Fusion",
-            "HKLM\SOFTWARE\WOW6432Node\Microsoft\Fusion"
-          )
-
-          foreach ($path in $registryPaths) {
-            Write-Host "Checking registry path: $path"
-
-            reg.exe query $path /v EnableLog /reg:64
-
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "EnableLog not found in this registry view."
-            }
-          }
-
       # Step 6: Restore and build VSTO project with diagnostic logging
       - name: Restore and Build FinanceDashboard
         shell: pwsh
