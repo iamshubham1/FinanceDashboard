@@ -12,22 +12,37 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      # Step 1: Download source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Step 2: Install NuGet CLI
       - name: Setup NuGet
         uses: NuGet/setup-nuget@v2
 
+      # Step 3: Locate Visual Studio MSBuild
       - name: Locate Visual Studio MSBuild
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -products '*' -property installationPath
+
+          if (-not $vsPath) {
+            throw "Visual Studio installation not found"
+          }
+
           $msbuild = Join-Path $vsPath "MSBuild\Current\Bin\MSBuild.exe"
 
-          "MSBUILD_PATH=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Write-Host "MSBuild: $msbuild"
+          if (-not (Test-Path $msbuild)) {
+            throw "MSBuild not found at $msbuild"
+          }
 
+          "MSBUILD_PATH=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          Write-Host "MSBuild: $msbuild"
+          & $msbuild -version
+
+      # Step 4: Restore packages.config dependencies
       - name: Restore legacy NuGet packages
         shell: pwsh
         run: |
@@ -36,13 +51,15 @@ jobs:
             -NonInteractive
 
           if ($LASTEXITCODE -ne 0) {
-            throw "NuGet restore failed"
+            throw "Legacy NuGet package restore failed"
           }
 
-      - name: Build FinanceDashboard
+      # Step 5: Restore SDK-style PackageReference dependencies and build VSTO
+      - name: Restore and Build FinanceDashboard
         shell: pwsh
         run: |
           & $env:MSBUILD_PATH FinanceDashboard/FinanceDashboard.csproj `
+            /restore `
             /t:Build `
             /p:Configuration=Release `
             /p:Platform=AnyCPU `
@@ -52,3 +69,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "FinanceDashboard build failed"
           }
+
+      # Step 6: Confirm build output
+      - name: Verify build output
+        shell: pwsh
+        run: |
+          $output = "FinanceDashboard/bin/Release/FinanceDashboard.dll"
+
+          if (-not (Test-Path $output)) {
+            throw "Build output not found: $output"
+          }
+
+          Write-Host "Build successful!"
+          Get-Item $output | Format-List FullName, Length, LastWriteTime
